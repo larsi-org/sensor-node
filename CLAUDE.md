@@ -307,11 +307,17 @@ cloning/symlinking into `~/Arduino/libraries/`, not via a build step.
 - **DNS** (`SensorNode::resolveServerIp()`) parses `config_.serverUrl` into `serverHost_`/
   `serverBasePath_` (see `parseServerUrl()`, `SensorNodePortal.h`) every call -- cheap, pure
   string work, no I/O -- but only actually resolves `serverHost_` via `WiFi.hostByName()` and
-  caches the result in `serverIp_` once, re-resolving only on failure -- deliberately not every
+  caches the result in `serverIp_`, resolving again only when nothing is cached -- deliberately not every
   `log()` call, since `NetworkManager::hostByName()` doesn't take the TCPIP core lock lwIP
   requires (`arduino-esp32` issue #10526) and can hang or
   crash under load. If DNS starts failing/crashing again, fall back to hardcoding the resolved
   IP and passing `serverHost_` to `connect()` only for TLS SNI/the HTTP Host header.
+  `postToEndpoint()` (behind `log()`, `provision()`, `fetchConfig()`) drops the cached address
+  when a POST gets no connection, so the next call resolves again: a router whose internet is
+  not up yet can answer every name with a placeholder (the batcave's ASUS answers 10.0.0.1), and
+  nodes boot faster than the router and modem after a power cut, so before this a node could
+  keep the placeholder until a restart (seen 2026-12-07 on all three batcave nodes). Private
+  answers are not refused: a server may run on the LAN.
 - **Reconnect and the background portal** (`begin()`, `service()`, `idle()` in `SensorNode.cpp`;
   `start/service/stopSensorNodePortal()` in `SensorNodePortal.cpp`). `begin()` runs the portal
   blocking only when nothing is saved; with saved networks that all fail it returns unconnected,
@@ -321,7 +327,10 @@ cloning/symlinking into `~/Arduino/libraries/`, not via a build step.
   After 60 s offline it starts the portal in the background (AP_STA, so station retries go on);
   it stops once connected unless `sensorNodePortalBusy()` (a phone on the AP active in the last
   5 min, or a save pending), and reconnect attempts pause while it is busy. After 30 min offline
-  with nobody on the portal it `ESP.restart()`s (the RTC ring survives). The device cannot tell
+  with nobody on the portal it `ESP.restart()`s (the RTC ring survives). The same restart follows
+  30 min of `log()` flushes that never reached the server while Wi-Fi was up
+  (`noteServerReached()`: no clock, no DNS or no connection; any answer, an error status too,
+  clears it, and so does a reconnect). The device cannot tell
   "moved" from "router down", and does not need to. The firmware-version portal
   (`checkFirmwareVersion()`) and the button portal stay blocking: no sensors run while they are up.
   Sketches end `loop()` with `node.idle(ms)` instead of `delay(ms)` (idle ticks 200 ms, 5 ms while

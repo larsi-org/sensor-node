@@ -104,7 +104,8 @@ Library" libraries from the Library Manager.
   connection, retry the saved networks with backoff (5 s doubling to
   5 min), open the setup portal in the background after a minute
   offline, close it after reconnecting, and restart the device after
-  30 minutes offline. Readings made meanwhile queue in the ring buffer.
+  30 minutes offline (or after 30 minutes of `log()` flushes that got
+  no answer from the server while Wi-Fi was up). Readings made meanwhile queue in the ring buffer.
 - `bool connected() const`, `void waitForWifi()` -- connection state, and
   a blocking wait (same reconnect logic) for a `setup()` that needs the
   network.

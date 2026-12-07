@@ -193,11 +193,19 @@ class SensorNode {
 
  private:
   // Parses config_.serverUrl into serverHost_/serverBasePath_, then resolves and caches
-  // serverHost_'s IP; re-resolves on demand only if never successful yet (e.g. DNS wasn't up
-  // at boot). The parse itself is cheap and re-done every call (config_.serverUrl never
-  // changes at runtime -- only a portal save + reboot can change it -- so this is just to keep
-  // the two derived fields next to the resolution that depends on them).
+  // serverHost_'s IP; resolves again when there is none cached (DNS wasn't up at boot, or
+  // postToEndpoint() dropped an address that did not connect). The parse itself is cheap and
+  // re-done every call (config_.serverUrl never changes at runtime -- only a portal save +
+  // reboot can change it -- so this is just to keep the two derived fields next to the
+  // resolution that depends on them).
   bool resolveServerIp();
+  // POSTs body to the server's endpoint ("log", "provision", "config") and returns the raw
+  // response, empty when no connection was made; an empty answer drops the cached IP so the
+  // next call resolves again.
+  String postToEndpoint(const String &endpoint, const String &body);
+  // Restart timer for a server that stays silent while Wi-Fi is up (see log()): false starts or
+  // checks it, true clears it.
+  void noteServerReached(bool reached);
 
   void onConnected();
   void publishStatus();
@@ -217,6 +225,7 @@ class SensorNode {
   unsigned long pauseMs_ = 0;
   unsigned long backoffMs_ = 5000;
   unsigned long lastClockTry_ = 0;
+  unsigned long unreachableSince_ = 0;  // 0 = the last flush reached the server
   IPAddress serverIp_;
   String serverHost_;
   String serverBasePath_ = "/";  // e.g. "/api/sensors/" -- log()/provision() append "log"/"provision"

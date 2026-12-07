@@ -69,7 +69,8 @@ bool clockIsSet() { return time(nullptr) > kValidEpoch; }
 // jitter, so several nodes on one router do not all retry in lockstep after a power cut).
 // The setup portal comes up in the background after kPortalAfterMs without a connection; a
 // device that has been offline kRestartAfterMs (and has nobody on its portal) restarts, which
-// clears a wedged radio and keeps the RTC ring buffer.
+// clears a wedged radio and keeps the RTC ring buffer. The same restart follows kRestartAfterMs of
+// flushes that never reached the server while Wi-Fi was up (see SensorNode::noteServerReached()).
 const unsigned long kBackoffStartMs = 5000;
 const unsigned long kBackoffMaxMs = 5UL * 60 * 1000;
 const unsigned long kPortalAfterMs = 60UL * 1000;
@@ -297,6 +298,7 @@ void SensorNode::onConnected() {
   attemptIndex_ = 0;
   backoffMs_ = kBackoffStartMs;
   roundPause_ = false;
+  unreachableSince_ = 0;  // the server-silence timer counts only time with Wi-Fi up
   Serial.printf("[SensorNode] Connected, IP %s\n", WiFi.localIP().toString().c_str());
   resolveServerIp();  // best-effort here; log() retries later if this fails
   syncTime();
@@ -480,6 +482,37 @@ bool SensorNode::resolveServerIp() {
   return true;
 }
 
+String SensorNode::postToEndpoint(const String &endpoint, const String &body) {
+  if (!resolveServerIp()) return String();
+  String response = postToServer(serverIp_, serverHost_, serverBasePath_ + endpoint, body);
+  if (response.length() == 0) {
+    // No connection: the saved address may be wrong. A router without internet can answer every
+    // name with a placeholder of its own (an ASUS answers 10.0.0.1), and a node that joined Wi-Fi
+    // before the router's internet was up would otherwise keep that address until a restart.
+    Serial.printf("[SensorNode] No answer from %s -- will resolve %s again.\n",
+                  serverIp_.toString().c_str(), serverHost_.c_str());
+    serverIp_ = IPAddress();
+  }
+  return response;
+}
+
+void SensorNode::noteServerReached(bool reached) {
+  if (reached) {
+    unreachableSince_ = 0;
+    return;
+  }
+  unsigned long now = millis();
+  if (unreachableSince_ == 0) {
+    unreachableSince_ = now ? now : 1;  // 0 means "reachable"
+    return;
+  }
+  if (now - unreachableSince_ >= kRestartAfterMs && !sensorNodePortalBusy()) {
+    Serial.println("[SensorNode] Server unreachable too long with Wi-Fi up -- restarting.");
+    delay(100);
+    ESP.restart();
+  }
+}
+
 bool SensorNode::log(const std::vector<SensorNodeChannel> &channels, const std::vector<float> &values) {
   // Channels 0-15 -- see SensorNodeChannel's id comment. Laid out sparsely by id here (not by
   // position within values/channels) so the ring push and the serialization loop below can
@@ -541,8 +574,10 @@ bool SensorNode::log(const std::vector<SensorNodeChannel> &channels, const std::
 
   service();  // a flush wake is a good moment to notice a drop (or a recovery)
   if (WiFi.status() != WL_CONNECTED) return false;  // still queued -- next flush wake retries
-  if (!clockIsSet()) return false;  // TLS needs the real time
-  if (!resolveServerIp()) return false;
+  if (!clockIsSet()) {  // TLS needs the real time
+    noteServerReached(false);
+    return false;
+  }
 
   // Each entry goes with its own absolute time (e[], epoch seconds), not an age: if the server
   // logged a flush but its answer never arrived, tail stays put and the next flush sends the same
@@ -563,7 +598,10 @@ bool SensorNode::log(const std::vector<SensorNodeChannel> &channels, const std::
     body += "&data[]=" + data + "&e[]=" + String(entry.epoch);
   }
 
-  String response = postToServer(serverIp_, serverHost_, serverBasePath_ + "log", body);
+  String response = postToEndpoint("log", body);
+  // Any answer counts as reached, an error status too: restarting would not change what the
+  // server says. Only silence (no clock, no DNS, no connection) runs the restart timer.
+  noteServerReached(response.length() > 0);
 
   Serial.printf("[SensorNode] POST %slog (device=%d, body=%s):\n%s\n", serverBasePath_.c_str(), config_.deviceId, body.c_str(), response.c_str());
 
@@ -613,7 +651,6 @@ bool SensorNode::needsProvisioning() const { return provisionPending(); }
 
 bool SensorNode::provision(const std::vector<SensorNodeChannel> &channels) {
   if (WiFi.status() != WL_CONNECTED) return false;
-  if (!resolveServerIp()) return false;
 
   String channelList;
   for (size_t i = 0; i < channels.size(); i++) {
@@ -631,7 +668,7 @@ bool SensorNode::provision(const std::vector<SensorNodeChannel> &channels) {
                 "&name=" + config_.deviceName + "&mac=" + mac +
                 "&logInterval=" + String(config_.logIntervalMinutes) +
                 "&reportEvery=" + String(config_.reportEveryCycles) + "&channels=" + channelList;
-  String response = postToServer(serverIp_, serverHost_, serverBasePath_ + "provision", body);
+  String response = postToEndpoint("provision", body);
 
   Serial.printf("[SensorNode] POST %sprovision:\n%s\n", serverBasePath_.c_str(), response.c_str());
 
@@ -642,8 +679,7 @@ bool SensorNode::provision(const std::vector<SensorNodeChannel> &channels) {
 
 String SensorNode::fetchConfig() {
   if (WiFi.status() != WL_CONNECTED) return String();
-  if (!resolveServerIp()) return String();
   String body = "key=" + config_.writeKey + "&device=" + String(config_.deviceId);
-  String response = postToServer(serverIp_, serverHost_, serverBasePath_ + "config", body);
+  String response = postToEndpoint("config", body);
   return extractBody(response);
 }
