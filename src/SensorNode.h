@@ -48,7 +48,7 @@ class SensorNode {
   // portal in the background, so a moved device can be pointed at its new network without
   // ever having to guess whether it moved or the router is just down; the portal closes by
   // itself once a connection is made (unless someone is using it), and after 30 minutes
-  // offline the device restarts (the ring buffer survives that). A sketch that needs the
+  // offline the device restarts (which empties the ring buffer for now). A sketch that needs the
   // network before it can continue (fetchConfig() in setup()) calls waitForWifi().
   void begin(unsigned long connectTimeoutMs = 15000);
 

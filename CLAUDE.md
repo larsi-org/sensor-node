@@ -213,10 +213,13 @@ cloning/symlinking into `~/Arduino/libraries/`, not via a build step.
   to the worst case regardless of what a given sketch actually reports) lives in an
   anonymous-namespace `RTC_DATA_ATTR` struct in `SensorNode.cpp`, alongside `head`/`tail`
   (ever-increasing `uint32_t` counters, not pre-masked -- a slot's real index is
-  `counter & 63`) and a `magic` canary. `RTC_DATA_ATTR` survives deep sleep and
-  `ESP.restart()`, which is what makes this the piece that lets a later deep-sleep sketch
-  be a drop-in rather than a rework -- but it does *not* survive a power-on/EN reset,
-  which is exactly what flashing new firmware over USB does. `ensureRingInitialized()`
+  `counter & 63`) and a `magic` canary. `RTC_DATA_ATTR` survives deep sleep only
+  (`esp_attr.h`: "keep its value during a deep sleep / wake cycle"; only `RTC_NOINIT_ATTR`
+  keeps it "after restart"), which is what makes this the piece that lets a later deep-sleep
+  sketch be a drop-in rather than a rework -- but **every reset empties it**: power-on, a
+  reflash, a crash, and the library's own `ESP.restart()`s (30 min offline, 30 min of server
+  silence). Seen 2026-12-07: the Office node restarted after the outage and sent none of its
+  queued readings; device 0 lost its queue when reflashed. `ensureRingInitialized()`
   is the guard: if `magic` doesn't match the expected constant, `head`/`tail` reset to 0
   before anything reads them, so a cold boot never mistakes undefined RTC memory content
   for real ring state -- the flip side is that a physical reflash silently drops whatever
@@ -327,7 +330,7 @@ cloning/symlinking into `~/Arduino/libraries/`, not via a build step.
   After 60 s offline it starts the portal in the background (AP_STA, so station retries go on);
   it stops once connected unless `sensorNodePortalBusy()` (a phone on the AP active in the last
   5 min, or a save pending), and reconnect attempts pause while it is busy. After 30 min offline
-  with nobody on the portal it `ESP.restart()`s (the RTC ring survives). The same restart follows
+  with nobody on the portal it `ESP.restart()`s (which empties the RTC ring, see above). The same restart follows
   30 min of `log()` flushes that never reached the server while Wi-Fi was up
   (`noteServerReached()`: no clock, no DNS or no connection; any answer, an error status too,
   clears it, and so does a reconnect). The device cannot tell
@@ -338,8 +341,8 @@ cloning/symlinking into `~/Arduino/libraries/`, not via a build step.
   sketches whose `setup()` needs the network (`fetchConfig()` in OneWireNode/DS18B20GridNode).
   Readings made before the clock is set carry seconds-since-boot; `syncTime()` shifts them onto the
   real timeline by the clock's jump, and `log()` will not flush until the clock is set (TLS needs
-  the date anyway). Known limit: unsynced entries that survive an `ESP.restart()` get shifted by
-  the new boot's jump, so they can be off by up to the previous uptime. Deep sleep is still
+  the date anyway). If the ring is ever made to survive a restart, unsynced entries from the
+  previous boot would be shifted by the new boot's jump and be off by up to the previous uptime. Deep sleep is still
   unimplemented; the portal/idle design only needs the node awake while offline.
   **Status for displays:** the library has no OLED dependency; it pushes a `SensorNodeStatus`
   (`SensorNodeStatus.h`: connected, portal, ip - the AP's address while the portal is up, else the
@@ -394,3 +397,11 @@ Same discipline as the `larsi-org/html` repo this device reports to:
 MIT license, no `Co-Authored-By` in commits, README covers usage and
 API, this file covers architecture/non-obvious decisions for future
 sessions.
+
+## Open: a queue that survives restarts (Lars is deciding, 2026-12-07)
+
+The obvious change is `RTC_NOINIT_ATTR` for `rtcRing` plus a sanity check of `head`/`tail`
+when `magic` matches (at power-on the memory holds random bits). Lars wants to think it through
+first, mainly the age of queued readings: a queue kept across restarts must not report really
+old values, and entries queued before the clock was set carry seconds-since-boot, which a later
+boot cannot place on the timeline. Not built.

@@ -20,8 +20,9 @@ namespace {
 const char *kOpenPortalCommand = "open_portal";
 const char *kScanI2CCommand = "scan_i2c";
 
-// log()'s buffer: a fixed-size ring living in RTC slow memory, which survives deep sleep and
-// ESP.restart() (but not a power-on/EN reset -- see ensureRingInitialized() below). Sized to the
+// log()'s buffer: a fixed-size ring living in RTC slow memory. RTC_DATA_ATTR keeps it through
+// deep sleep only: any reset, ESP.restart() included, loads its initial value again, so the
+// queue is lost (see ensureRingInitialized() below; open question in CLAUDE.md). Sized to the
 // worst case (kMaxChannels, matching log()'s own byId[] below), not whatever a given sketch
 // actually reports, so this struct's shape never depends on which sketch includes the library.
 // head/tail are ever-increasing counters (not pre-masked) so a full-buffer eviction is just
@@ -69,7 +70,7 @@ bool clockIsSet() { return time(nullptr) > kValidEpoch; }
 // jitter, so several nodes on one router do not all retry in lockstep after a power cut).
 // The setup portal comes up in the background after kPortalAfterMs without a connection; a
 // device that has been offline kRestartAfterMs (and has nobody on its portal) restarts, which
-// clears a wedged radio and keeps the RTC ring buffer. The same restart follows kRestartAfterMs of
+// clears a wedged radio (and loses the RTC ring buffer, see above). The same restart follows kRestartAfterMs of
 // flushes that never reached the server while Wi-Fi was up (see SensorNode::noteServerReached()).
 const unsigned long kBackoffStartMs = 5000;
 const unsigned long kBackoffMaxMs = 5UL * 60 * 1000;
