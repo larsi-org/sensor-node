@@ -320,7 +320,10 @@ cloning/symlinking into `~/Arduino/libraries/`, not via a build step.
   not up yet can answer every name with a placeholder (the batcave's ASUS answers 10.0.0.1), and
   nodes boot faster than the router and modem after a power cut, so before this a node could
   keep the placeholder until a restart (seen 2026-12-07 on all three batcave nodes). Private
-  answers are not refused: a server may run on the LAN.
+  answers are not refused: a server may run on the LAN. Proven in a real power cut the same
+  night: the node with this code got the placeholder, queued two readings and sent them about
+  ten minutes after the internet came back, with no reset; the two nodes on the old firmware
+  stayed silent until they were power-cycled.
 - **Reconnect and the background portal** (`begin()`, `service()`, `idle()` in `SensorNode.cpp`;
   `start/service/stopSensorNodePortal()` in `SensorNodePortal.cpp`). `begin()` runs the portal
   blocking only when nothing is saved; with saved networks that all fail it returns unconnected,
